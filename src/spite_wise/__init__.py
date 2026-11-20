@@ -1,5 +1,7 @@
 import discord
+from discord import ButtonStyle, Interaction
 from discord.ext import commands
+from discord.ui import Button, View, button
 
 from spite_wise.token import TOKEN
 
@@ -20,10 +22,22 @@ async def on_ready():
     synced = await command_tree.sync(guild=SERVER_GUILD)
     print(f"Synced slash commands: {len(synced)}")
 
+class TestView(View):
+    @button(label="Meow", style=ButtonStyle.blurple)
+    async def meow(self, interaction: Interaction, _button: Button) -> bool:
+        await interaction.response.send_message("meow")
+        return True
 
 @command_tree.command(name="hello", description="A cute function to test if things work")
-async def hello_world(interaction: discord.Interaction):
-    await interaction.response.send_message("Hello there!")
+async def hello_world(interaction: Interaction):
+    await interaction.response.send_message("Hello there!", view=TestView(), ephemeral=True)
+
+@command_tree.command(name="pay_me", description="A cute function to test if things work")
+async def pay_me(interaction: Interaction):
+    upi_id = "naveenraphael@sbi"
+    amount = 1000
+    await interaction.response.send_message(f"https://naveenupiredirect.netlify.app/?pa={upi_id}&am={amount}")
+    # await interaction.response.send_message(f"upi://pay?pa={upi_id}&am={amount}&")
 
 
 bot.run(TOKEN)

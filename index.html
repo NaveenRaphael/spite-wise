@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<body>
+<script>
+  const url_search = new URLSearchParams(location.search);
+  upi_id = url_search.get("pa") ?? "";
+  amount = url_search.get("am");
+  uri_upi_id = encodeURIComponent(upi_id);
+  uri_amount = encodeURIComponent(Number(amount));
+  if (Number(amount) > 0 && upi_id != ""){
+    location.href = `upi://pay?pa=${uri_upi_id}&am=${uri_amount}`;
+  }else{
+    document.body.textContent = "The link is invalid. This is a temporary service to redirect from the given url to the upi url"
+  }
+</script>
+</body>
+</html>
