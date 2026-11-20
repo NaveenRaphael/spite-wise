@@ -1,3 +1,5 @@
+from fractions import Fraction
+
 import discord
 from discord import ButtonStyle, Interaction
 from discord.ext import commands
@@ -30,14 +32,20 @@ class TestView(View):
 
 @command_tree.command(name="hello", description="A cute function to test if things work")
 async def hello_world(interaction: Interaction):
-    await interaction.response.send_message("Hello there!", view=TestView(), ephemeral=True)
+    meow = discord.Object(interaction.user.id)
+    await interaction.response.send_message(f"Hello there! {interaction.user} {meow}")
 
-@command_tree.command(name="pay_me", description="A cute function to test if things work")
+@command_tree.command(name="pay_me", description="function to check how upi payments work")
 async def pay_me(interaction: Interaction):
     upi_id = "naveenraphael@sbi"
     amount = 1000
     await interaction.response.send_message(f"https://naveenupiredirect.netlify.app/?pa={upi_id}&am={amount}")
     # await interaction.response.send_message(f"upi://pay?pa={upi_id}&am={amount}&")
+
+@command_tree.command(name="test_num", description="Function to check how the numbers be working")
+async def check_numbers(interaction: Interaction, test: float):
+    meow = Fraction(test)
+    await interaction.response.send_message(f"Hello there! {meow}")
 
 
 bot.run(TOKEN)

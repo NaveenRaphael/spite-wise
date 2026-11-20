@@ -12,3 +12,6 @@ wheels/
 # Token for discord bot
 src/spite_wise/token.py
 
+# database
+local.db
+testing.db
