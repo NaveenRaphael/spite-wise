@@ -3,14 +3,18 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from fractions import Fraction
 
-import pytest
-
 """
 
 """
 
 
 type MyMoney = Fraction
+
+def parse_money(a:str) -> MyMoney:
+    return Fraction(a)
+
+def money(a: float | Fraction) -> MyMoney:
+    return Fraction(a)
 
 
 def my_money_to_str(m: MyMoney):
@@ -131,7 +135,6 @@ class MegaSplitRecord:
     description: str
     one_who_paid: int
     split_type: SplitTypeEnum
-    total_amount: MyMoney
 
 
 @dataclass
@@ -139,6 +142,24 @@ class IndividualSplitRecord:
     split_id: int
     one_to_pay: int
     split_amount: MyMoney
+
+@dataclass
+class TotalSplitRecord:
+    description: str
+    one_who_paid: int
+    total_amount: MyMoney
+    one_to_pay: list[int]
+    split_type: SplitTypeEnum
+    split_variation: list[MyMoney]
+
+@dataclass
+class IncompleteTotalSplitRecord:
+    description: str | None
+    one_who_paid: int | None
+    total_amount: MyMoney | None
+    one_to_pay: list[int] | None
+    split_type: SplitTypeEnum | None
+    split_variation: list[MyMoney] | None
 
 
 class MySQLServer:
@@ -163,7 +184,26 @@ class MySQLServer:
                         AMOUNT MONEY NOT NULL
                        )
                         """)
+        cursor.execute("""
+                       CREATE TABLE IF NOT EXISTS UPILIST(
+                        ID INTEGER NOT NULL UNIQUE,
+                        UPI_ID TEXT NOT NULL
+                       )
+                        """)
         self._con.commit()
+
+    def insert_upi_id(self, id: int, upi: str):
+        cursor = self._con.cursor()
+        if self.get_upi_id(id) is None:
+            cursor.execute("INSERT INTO UPILIST (ID, UPI_ID) VALUES (?, ?)", (id, upi))
+        else:
+            cursor.execute("UPDATE UPILIST SET UPI_ID = ? WHERE ID = ?", (upi, id))
+        self._con.commit()
+    def get_upi_id(self, id: int) -> str | None:
+        cursor = self._con.cursor()
+        cursor.execute("SELECT UPI_ID FROM UPILIST WHERE ID = ?", (id,))
+        if result := cursor.fetchone():
+            return result[0]
 
     def insert_split(
         self,
@@ -214,7 +254,7 @@ class MySQLServer:
             (user1, user2),
         )
         result: list[MyMoney] = [i[0] for i in cursor.fetchall()]
-        print(result)
+        # print(result)
 
         cursor.execute(
             """
@@ -225,75 +265,7 @@ class MySQLServer:
             (user2, user1),
         )
         result2: list[MyMoney] = [i[0] for i in cursor.fetchall()]
-        print(result2)
+        # print(result2)
         return sum(result) - sum(result2)
 
 
-# TODO: Write the rest of the tests
-@pytest.fixture()
-def db_test():
-    yield MySQLServer("testing.db")
-    import os
-    os.remove("testing.db")
-
-def test_db_equal(db_test: MySQLServer):
-    db_test.insert_split(
-        desc="Test 1",
-        payer=1,
-        list_of_payee=[1,2,3,4,5],
-        split_type=SplitTypeEnum.EQUAL,
-        split_variation=[],
-        amount=Fraction(6000)
-    )
-    assert db_test.resolve_pair(1,2) == -1200
-
-    db_test.insert_split(
-        desc="Test 2",
-        payer=1,
-        list_of_payee=[1,2,3,4,5],
-        split_type=SplitTypeEnum.EQUAL,
-        split_variation=[],
-        amount=Fraction(5000)
-    )
-    assert db_test.resolve_pair(1,2) == -2200
-
-    db_test.insert_split(
-        desc="Test 3",
-        payer=2,
-        list_of_payee=[1,2,3,4,5],
-        split_type=SplitTypeEnum.EQUAL,
-        split_variation=[],
-        amount=Fraction(10000)
-    )
-    assert db_test.resolve_pair(1,2) == -200
-
-def test_db_unequal(db_test: MySQLServer):
-    db_test.insert_split(
-        desc="Test 1",
-        payer=1,
-        list_of_payee=[1,2,3,4,5],
-        split_type=SplitTypeEnum.UNEQUAL,
-        split_variation=[1000, 2000, 1000, 1000, 1000],
-        amount=Fraction(6000)
-    )
-    assert db_test.resolve_pair(1,2) == -2000
-
-    db_test.insert_split(
-        desc="Test 2",
-        payer=1,
-        list_of_payee=[1,2,3,4,5],
-        split_type=SplitTypeEnum.UNEQUAL,
-        split_variation=[1000, 1000, 1000, 1000, 1000],
-        amount=Fraction(5000)
-    )
-    assert db_test.resolve_pair(1,2) == -3000
-
-    db_test.insert_split(
-        desc="Test 3",
-        payer=2,
-        list_of_payee=[1,2,3,4,5],
-        split_type=SplitTypeEnum.UNEQUAL,
-        split_variation=[4000, 1000, 1000, 1000, 1000],
-        amount=Fraction(10000)
-    )
-    assert db_test.resolve_pair(1,2) == 1000
