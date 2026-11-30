@@ -30,12 +30,25 @@ sqlite3.register_converter("MONEY", bytes_to_money)
 
 
 class SplitTypeEnum(Enum):
-    EQUAL = (auto(),)
-    UNEQUAL = (auto(),)
-    PERCENT = (auto(),)
-    SHARES = (auto(),)
-    FLAT = (auto(),)
+    EQUAL = auto()
+    UNEQUAL = auto()
+    PERCENT = auto()
+    SHARES = auto()
+    FLAT = auto()
 
+
+def split_type_name(a: SplitTypeEnum)-> str:
+    match a:
+        case SplitTypeEnum.EQUAL:
+            return "Equal"
+        case SplitTypeEnum.FLAT:
+            return "Flat"
+        case SplitTypeEnum.PERCENT:
+            return "Percentage"
+        case SplitTypeEnum.SHARES:
+            return "Shares"
+        case SplitTypeEnum.UNEQUAL:
+            return "Unequal"
 
 def split_type_to_str(s: SplitTypeEnum) -> str:
     return f"{s.value}"
@@ -160,6 +173,39 @@ class IncompleteTotalSplitRecord:
     one_to_pay: list[int] | None
     split_type: SplitTypeEnum | None
     split_variation: list[MyMoney] | None
+
+    @classmethod
+    def empty(cls):
+        return IncompleteTotalSplitRecord(
+            description=None,
+            one_to_pay=None,
+            one_who_paid=None,
+            total_amount=None,
+            split_type=None,
+            split_variation=None,
+        )
+
+def into_complete(record: IncompleteTotalSplitRecord)-> TotalSplitRecord | None:
+    if record.description is None:
+        return None
+    if record.one_who_paid is None:
+        return None
+    if record.total_amount is None:
+        return None
+    if record.one_to_pay is None:
+        return None
+    if record.split_type is None:
+        return None
+    if record.split_variation is None:
+        return None
+    return TotalSplitRecord(
+        description=record.description,
+        one_to_pay=record.one_to_pay,
+        one_who_paid=record.one_who_paid,
+        total_amount=record.total_amount,
+        split_type=record.split_type,
+        split_variation=record.split_variation
+    )
 
 
 class MySQLServer:

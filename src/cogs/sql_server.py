@@ -3,13 +3,22 @@ from discord import ButtonStyle, Interaction, app_commands
 from discord.ext import commands
 from discord.ui import Button, Modal, View, button
 
-from transactions import MyMoney, MySQLServer, SplitTypeEnum, money, parse_money
+from transactions import (
+    IncompleteTotalSplitRecord,
+    MyMoney,
+    MySQLServer,
+    SplitTypeEnum,
+    money,
+    parse_money,
+    split_type_name,
+)
 
 # TODO: testing.db should be changed later!
 
 
 class MyCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
+        super().__init__()
         self.bot = bot
         self.sql_server = MySQLServer("testing.db")
 
@@ -44,6 +53,10 @@ class MyCog(commands.Cog):
             await interaction.followup.send(f"{friend} has not set their UPI id!")
         else:
             await interaction.followup.send(f"{friend}'s UPI ID is {upi_id}")
+
+    @app_commands.command(name="testmodal", description="Testing my version")
+    async def test_modal(self, interaction: Interaction):
+        await interaction.response.send_modal(ExpenseAdderModalPage0())
 
     @app_commands.command(
         name="add_split",
@@ -93,9 +106,7 @@ class MyCog(commands.Cog):
         name="resolve_with",
         description="Resolve the payments and the splits made so far",
     )
-    @app_commands.describe(
-        to_pay="Who you want to check with"
-    )
+    @app_commands.describe(to_pay="Who you want to check with")
     async def pay_individual(self, interaction: Interaction, to_pay: discord.Member):
         await interaction.response.defer(ephemeral=True)
         to_pay_id = self.sql_server.get_upi_id(to_pay.id)
@@ -117,19 +128,141 @@ class MyCog(commands.Cog):
 async def setup(bot: commands.Bot):
     await bot.add_cog(MyCog(bot))
 
-class ExpenseAdder(Modal, title="Add expense"):
-    def __init__(self, cog: MyCog) -> None:
-        super().__init__()
-        self._cog = cog
-    desc = discord.ui.Label(
-        text="Description",
-        component=discord.ui.TextInput()
-    )
-    amount = discord.ui.TextInput(label="Amount")
-    # split_method = discord.ui.Select(
 
-class ExpenseMessage(discord.ui.View):
+class ExpenseAdderView(discord.ui.View):
     def __init__(self):
+        super().__init__()
+        self.page = 0
+        self.data = IncompleteTotalSplitRecord.empty()
+
+
+def page_0_embed(data: IncompleteTotalSplitRecord) -> discord.Embed:
+    if data.one_who_paid is None:
+        payee = "Not yet filled"
+    else:
+        payee = f"<@{data.one_who_paid}>"
+
+    if data.one_to_pay is None:
+        payers = "Not yet filled"
+    else:
+        payers = ""
+        for payer in data.one_to_pay:
+            payers += f"[<@{payer}>]"
+        if len(data.one_to_pay) == 0:
+            payers = "There is nobody here..."
+
+    if data.split_type is None:
+        split_type = split_type_name(SplitTypeEnum.EQUAL)
+    else:
+        split_type = split_type_name(data.split_type)
+
+    embed = (
+        discord.Embed(title="New Split", description="Summary of the split so far")
+        .add_field(name="Description", value=(data.description or "Not yet filled..."), inline=False)
+        .add_field(name="Payee", value=payee)
+        .add_field(name="Split Type", value=split_type)
+        .add_field(name="Payers", value=payers, inline=False)
+    )
+
+    return embed
+
+
+class ExpenseAdderViewPage0(discord.ui.View):
+    def __init__(self, data: IncompleteTotalSplitRecord | None):
+        super().__init__()
+        self.data = data or IncompleteTotalSplitRecord.empty()
+        if (
+            self.data.description is None
+            or self.data.one_to_pay is None
+            or self.data.one_who_paid is None
+        ):
+            self.next.style = ButtonStyle.secondary
+            self.next.disabled = True
+
+    @button(label="Next", style=ButtonStyle.primary)
+    async def next(self, interaction: Interaction, button_: Button):
         pass
 
-class ExpenseMessagePage0(discord.ui.View):
+    @button(label="Edit", style=ButtonStyle.green)
+    async def edit(self, interaction: Interaction, button_: Button):
+        await interaction.response.send_modal(
+            ExpenseAdderModalPage0(interaction.message, self.data)
+        )
+
+class ExpenseAdderModalPage0(discord.ui.Modal, title="Split"):
+    def __init__(self, view_interaction: discord.Message | None = None,data: IncompleteTotalSplitRecord | None = None):
+        super().__init__()
+        self.initial_message = view_interaction
+        self.data = data or IncompleteTotalSplitRecord.empty()
+
+        # Description
+        desc = discord.ui.TextInput(
+            default=self.data.description, required=True
+        )
+        self.add_item(discord.ui.Label(text="Description", component=desc))
+        self.desc = desc
+
+        # Payee
+        if self.data.one_who_paid is None:
+            payee = discord.ui.UserSelect(placeholder="Defaults to you")
+        else:
+            payee = discord.ui.UserSelect(
+                default_values=[discord.Object(self.data.one_who_paid)]
+            )
+        self.add_item(discord.ui.Label(text="Who paid", component=payee))
+        self.payee = payee
+
+        # Payers
+        if self.data.one_to_pay is None:
+            payers = discord.ui.UserSelect(max_values=25, required=True)
+        else:
+            payers = discord.ui.UserSelect(
+                default_values=[discord.Object(p) for p in self.data.one_to_pay],
+                max_values=25,
+                required=True,
+            )
+        self.add_item(discord.ui.Label(text="Who will pay", component=payers))
+        self.payers = payers
+
+        # Split
+        split = self.data.split_type or SplitTypeEnum.EQUAL
+        options = [
+            discord.SelectOption(
+                label=split_type_name(SplitTypeEnum(i)),
+                value=f"{i}",
+                default=(SplitTypeEnum(i) == split),
+            )
+            for i in range(1, len(SplitTypeEnum)+1)
+        ]
+        split_type = discord.ui.Select(options=options, max_values=1, required=True)
+        self.add_item(discord.ui.Label(text="Who will pay", component=split_type))
+        self.split_type = split_type
+
+    async def on_submit(self, interaction: Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        sanitised_desc = self.desc.value.strip()
+        if len(sanitised_desc) >0:
+            self.data.description = sanitised_desc
+        payee = self.payee.values
+        if len(payee) == 0:
+            # print("No User selected")
+            p = interaction.user
+        else:
+            p = payee[0]
+        self.data.one_who_paid = p.id
+
+        payers = self.payers.values
+        self.data.one_to_pay = [p.id for p in payers]
+
+        split_type = SplitTypeEnum(int(self.split_type.values[0]))
+        self.data.split_type = split_type
+
+        if self.initial_message is None:
+            await interaction.followup.send(
+                embed=page_0_embed(self.data), view=ExpenseAdderViewPage0(self.data)
+            )
+        else:
+            await self.initial_message.edit(
+                embed=page_0_embed(self.data), view=ExpenseAdderViewPage0(self.data)
+            )
