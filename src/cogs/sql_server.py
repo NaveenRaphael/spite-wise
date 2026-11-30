@@ -1,19 +1,89 @@
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Sequence
+
 import discord
 from discord import ButtonStyle, Interaction, app_commands
 from discord.ext import commands
-from discord.ui import Button, Modal, View, button
+from discord.state import TextChannel
+from discord.ui import ActionRow, Button, Modal, TextDisplay, View, button
 
 from transactions import (
-    IncompleteTotalSplitRecord,
     MyMoney,
     MySQLServer,
     SplitTypeEnum,
+    calculate_split,
+    default_split,
     money,
     parse_money,
     split_type_name,
 )
 
 # TODO: testing.db should be changed later!
+
+
+@dataclass
+class TotalSplitRecord:
+    description: str
+    one_who_paid: discord.Member | discord.User
+    total_amount: MyMoney
+    one_to_pay: list[discord.Member | discord.User]
+    split_type: SplitTypeEnum
+    split_variation: list[int | Fraction]
+
+    def into_incomplete(self):
+        return IncompleteTotalSplitRecord(
+            description=self.description,
+            one_to_pay=self.one_to_pay,
+            one_who_paid=self.one_who_paid,
+            total_amount=self.total_amount,
+            split_variation=self.split_variation,
+            split_type=self.split_type,
+        )
+
+
+@dataclass
+class IncompleteTotalSplitRecord:
+    description: str | None
+    one_who_paid: discord.Member | discord.User | None
+    total_amount: MyMoney | None
+    one_to_pay: list[discord.Member | discord.User] | None
+    split_type: SplitTypeEnum | None
+    split_variation: list[int | Fraction] | None
+
+    @classmethod
+    def empty(cls):
+        return IncompleteTotalSplitRecord(
+            description=None,
+            one_to_pay=None,
+            one_who_paid=None,
+            total_amount=None,
+            split_type=None,
+            split_variation=None,
+        )
+
+
+def into_complete(record: IncompleteTotalSplitRecord) -> TotalSplitRecord | None:
+    if record.description is None:
+        return None
+    if record.one_who_paid is None:
+        return None
+    if record.total_amount is None:
+        return None
+    if record.one_to_pay is None:
+        return None
+    if record.split_type is None:
+        return None
+    if record.split_variation is None:
+        return None
+    return TotalSplitRecord(
+        description=record.description,
+        one_to_pay=record.one_to_pay,
+        one_who_paid=record.one_who_paid,
+        total_amount=record.total_amount,
+        split_type=record.split_type,
+        split_variation=record.split_variation,
+    )
 
 
 class MyCog(commands.Cog):
@@ -56,7 +126,7 @@ class MyCog(commands.Cog):
 
     @app_commands.command(name="testmodal", description="Testing my version")
     async def test_modal(self, interaction: Interaction):
-        await interaction.response.send_modal(ExpenseAdderModalPage0())
+        await interaction.response.send_modal(NewSplitModal())
 
     @app_commands.command(
         name="add_split",
@@ -129,76 +199,109 @@ async def setup(bot: commands.Bot):
     await bot.add_cog(MyCog(bot))
 
 
-class ExpenseAdderView(discord.ui.View):
-    def __init__(self):
-        super().__init__()
-        self.page = 0
-        self.data = IncompleteTotalSplitRecord.empty()
-
-
-def page_0_embed(data: IncompleteTotalSplitRecord) -> discord.Embed:
+def new_split_info_container(data: IncompleteTotalSplitRecord) -> discord.ui.Container:
     if data.one_who_paid is None:
         payee = "Not yet filled"
     else:
-        payee = f"<@{data.one_who_paid}>"
+        payee = data.one_who_paid.display_name
 
     if data.one_to_pay is None:
         payers = "Not yet filled"
     else:
         payers = ""
         for payer in data.one_to_pay:
-            payers += f"[<@{payer}>]"
+            payers += payer.display_name + ", "
         if len(data.one_to_pay) == 0:
             payers = "There is nobody here..."
+
+    if data.total_amount is None:
+        amount = "0.00"
+    else:
+        amount = f"{data.total_amount:.2f}"
 
     if data.split_type is None:
         split_type = split_type_name(SplitTypeEnum.EQUAL)
     else:
         split_type = split_type_name(data.split_type)
 
-    embed = (
-        discord.Embed(title="New Split", description="Summary of the split so far")
-        .add_field(name="Description", value=(data.description or "Not yet filled..."), inline=False)
-        .add_field(name="Payee", value=payee)
-        .add_field(name="Split Type", value=split_type)
-        .add_field(name="Payers", value=payers, inline=False)
+    container = discord.ui.Container()
+    container.add_item(
+        discord.ui.TextDisplay("# New Split \n Summary of the split so far...")
     )
+    container.add_item(discord.ui.Separator())
+    container.add_item(
+        discord.ui.TextDisplay(
+            f"## Description: \n {data.description or 'Not yet filled'}"
+        )
+    )
+    container.add_item(
+        discord.ui.TextDisplay(
+            f"**Payee**     :{payee}\n"
+                    f"**Amount**    :{amount}\n"
+                    f"**Split Type**:{split_type}\n"
+        ) 
+    )  # fmt: skip
+    container.add_item(discord.ui.TextDisplay(f"**Payers**\n{payers}"))
 
-    return embed
+    return container
 
 
-class ExpenseAdderViewPage0(discord.ui.View):
+class NewSplitView(discord.ui.LayoutView):
     def __init__(self, data: IncompleteTotalSplitRecord | None):
         super().__init__()
         self.data = data or IncompleteTotalSplitRecord.empty()
+
+        edit_button = Button(label="Edit", style=ButtonStyle.green)
+        edit_button.callback = self.edit
+
+        next_button = Button(label="Next", style=ButtonStyle.primary)
+        next_button.callback = self.next
+
         if (
             self.data.description is None
             or self.data.one_to_pay is None
             or self.data.one_who_paid is None
+            or self.data.total_amount is None
         ):
-            self.next.style = ButtonStyle.secondary
-            self.next.disabled = True
+            next_button.style = ButtonStyle.secondary
+            next_button.disabled = True
 
-    @button(label="Next", style=ButtonStyle.primary)
-    async def next(self, interaction: Interaction, button_: Button):
-        pass
+        container = new_split_info_container(self.data)
+        container.add_item(discord.ui.ActionRow(edit_button, next_button))
+        self.add_item(container)
 
-    @button(label="Edit", style=ButtonStyle.green)
-    async def edit(self, interaction: Interaction, button_: Button):
+    async def edit(self, interaction: Interaction):
         await interaction.response.send_modal(
-            ExpenseAdderModalPage0(interaction.message, self.data)
+            NewSplitModal(interaction.message, self.data)
         )
 
-class ExpenseAdderModalPage0(discord.ui.Modal, title="Split"):
-    def __init__(self, view_interaction: discord.Message | None = None,data: IncompleteTotalSplitRecord | None = None):
+    async def next(self, interaction: Interaction):
+        await interaction.response.edit_message(view=SplitVariationView(self.data))
+
+
+def check_if_valid_amount(s: str) -> MyMoney | None:
+    if len(s) == 0:
+        return
+    for c in s:
+        if c not in "1234567890.":
+            return
+    if "." in s and s.count(".") > 1:
+        return
+    return parse_money(s)
+
+
+class NewSplitModal(discord.ui.Modal, title="Split"):
+    def __init__(
+        self,
+        view_interaction: discord.Message | None = None,
+        data: IncompleteTotalSplitRecord | None = None,
+    ):
         super().__init__()
         self.initial_message = view_interaction
         self.data = data or IncompleteTotalSplitRecord.empty()
 
         # Description
-        desc = discord.ui.TextInput(
-            default=self.data.description, required=True
-        )
+        desc = discord.ui.TextInput(default=self.data.description, required=True)
         self.add_item(discord.ui.Label(text="Description", component=desc))
         self.desc = desc
 
@@ -206,18 +309,24 @@ class ExpenseAdderModalPage0(discord.ui.Modal, title="Split"):
         if self.data.one_who_paid is None:
             payee = discord.ui.UserSelect(placeholder="Defaults to you")
         else:
-            payee = discord.ui.UserSelect(
-                default_values=[discord.Object(self.data.one_who_paid)]
-            )
+            payee = discord.ui.UserSelect(default_values=[self.data.one_who_paid])
         self.add_item(discord.ui.Label(text="Who paid", component=payee))
         self.payee = payee
+
+        if self.data.total_amount is None:
+            t = ""
+        else:
+            t = f"{self.data.total_amount:.2f}"
+        amount = discord.ui.TextInput(default=t, required=True)
+        self.add_item(discord.ui.Label(text="Amount", component=amount))
+        self.amount = amount
 
         # Payers
         if self.data.one_to_pay is None:
             payers = discord.ui.UserSelect(max_values=25, required=True)
         else:
             payers = discord.ui.UserSelect(
-                default_values=[discord.Object(p) for p in self.data.one_to_pay],
+                default_values=self.data.one_to_pay,
                 max_values=25,
                 required=True,
             )
@@ -232,7 +341,7 @@ class ExpenseAdderModalPage0(discord.ui.Modal, title="Split"):
                 value=f"{i}",
                 default=(SplitTypeEnum(i) == split),
             )
-            for i in range(1, len(SplitTypeEnum)+1)
+            for i in range(1, len(SplitTypeEnum) + 1)
         ]
         split_type = discord.ui.Select(options=options, max_values=1, required=True)
         self.add_item(discord.ui.Label(text="Who will pay", component=split_type))
@@ -242,27 +351,243 @@ class ExpenseAdderModalPage0(discord.ui.Modal, title="Split"):
         await interaction.response.defer(ephemeral=True)
 
         sanitised_desc = self.desc.value.strip()
-        if len(sanitised_desc) >0:
+        if len(sanitised_desc) > 0:
             self.data.description = sanitised_desc
+        sanitised_amount = self.amount.value
+        if sanitised_amount := check_if_valid_amount(sanitised_amount):
+            self.data.total_amount = sanitised_amount
+
         payee = self.payee.values
+        assert isinstance(interaction.user, discord.Member)
         if len(payee) == 0:
             # print("No User selected")
             p = interaction.user
         else:
             p = payee[0]
-        self.data.one_who_paid = p.id
+        self.data.one_who_paid = p
 
         payers = self.payers.values
-        self.data.one_to_pay = [p.id for p in payers]
+        self.data.one_to_pay = payers
 
         split_type = SplitTypeEnum(int(self.split_type.values[0]))
-        self.data.split_type = split_type
+        if self.data.split_type != split_type:
+            self.data.split_type = split_type
+            self.data.split_variation = None
+
+        # embed = new_split_info_embed(self.data)
+        view = NewSplitView(self.data)
 
         if self.initial_message is None:
-            await interaction.followup.send(
-                embed=page_0_embed(self.data), view=ExpenseAdderViewPage0(self.data)
-            )
+            await interaction.followup.send(view=view)
         else:
-            await self.initial_message.edit(
-                embed=page_0_embed(self.data), view=ExpenseAdderViewPage0(self.data)
+            await self.initial_message.edit(view=view)
+
+
+class SplitVariationView(discord.ui.LayoutView):
+    def __init__(self, data: IncompleteTotalSplitRecord):
+        super().__init__()
+        self.data = data
+
+        assert self.data.one_to_pay is not None
+        assert self.data.split_type is not None
+        assert self.data.total_amount is not None
+
+        container = discord.ui.Container()
+        container.add_item(
+            TextDisplay(
+                 "# Splitting the Amount...\n"
+                        f"Total Amount: {self.data.total_amount:.2f}"
             )
+        )  # fmt: skip
+        container.add_item(discord.ui.Separator())
+
+        if self.data.split_variation is None:
+            self.data.split_variation = default_split(
+                self.data.split_type, len(self.data.one_to_pay)
+            )
+
+        temp_row = []
+        for i, p in enumerate(self.data.one_to_pay):
+            temp_row.append(SplitVariationButton(self.data, i))
+            if len(temp_row) == 5:
+                container.add_item(ActionRow(*temp_row))
+                temp_row = []
+
+        if len(temp_row) > 0:
+            container.add_item(ActionRow(*temp_row))
+
+        previous = Button(label="Previous", style=ButtonStyle.primary)
+        previous.callback = self.prev
+
+        next_ = Button(label="Next", style=ButtonStyle.primary)
+        next_.callback = self.next
+
+        match self.data.split_type:
+            case SplitTypeEnum.EQUAL | SplitTypeEnum.FLAT | SplitTypeEnum.SHARES:
+                pass
+            case SplitTypeEnum.PERCENT:
+                if sum(self.data.split_variation) != 1:
+                    next_.style = ButtonStyle.gray
+                    next_.disabled = True
+            case SplitTypeEnum.UNEQUAL:
+                if sum(self.data.split_variation) != self.data.total_amount:
+                    next_.style = ButtonStyle.gray
+                    next_.disabled = True
+
+        container.add_item(discord.ui.ActionRow(previous, next_))
+        self.add_item(container)
+
+    async def prev(self, interaction: Interaction):
+        await interaction.response.edit_message(view=NewSplitView(data=self.data))
+
+    async def next(self, interaction: Interaction):
+        if data:= into_complete(self.data):
+            await interaction.response.edit_message(view=SplitConfirmationView(data=data))
+        else:
+            #unreachable?
+            pass
+
+
+
+class SplitVariationButton(discord.ui.Button):
+    def __init__(self, data: IncompleteTotalSplitRecord, index: int):
+        assert data.one_to_pay is not None
+        assert data.split_type is not None
+
+        if data.split_variation is None:
+            data.split_variation = default_split(data.split_type, len(data.one_to_pay))
+
+        show_amount = data.split_variation[index]
+        match data.split_type:
+            case SplitTypeEnum.EQUAL:
+                c = f"{show_amount:.2f}"
+            case SplitTypeEnum.FLAT:
+                c = f"+{show_amount:.2f}"
+            case SplitTypeEnum.PERCENT:
+                c = f"{show_amount * 100:.2f}%"
+            case SplitTypeEnum.SHARES:
+                c = f"{show_amount}"
+            case SplitTypeEnum.UNEQUAL:
+                c = f"{show_amount}"
+        name = f"{data.one_to_pay[index].display_name}: {c}"
+        super().__init__(label=name, style=ButtonStyle.secondary)
+
+        self.data = data
+        self.index = index
+
+    async def callback(self, interaction: Interaction):
+        assert interaction.message is not None
+        await interaction.response.send_modal(
+            SplitVariationEditModal(self.data, interaction.message, index=self.index)
+        )
+
+
+class SplitVariationEditModal(Modal, title="Modify"):
+    def __init__(
+        self, data: IncompleteTotalSplitRecord, message: discord.Message, index: int
+    ):
+        super().__init__()
+        self.data = data
+        self.index = index
+        self.initial_message = message
+
+        assert data.split_type is not None
+        assert data.split_variation is not None
+        assert data.one_to_pay is not None
+
+        label = data.one_to_pay[index].display_name + "'s "
+        # TODO: these words might have to be changed
+        match data.split_type:
+            case SplitTypeEnum.EQUAL:
+                label += "contribution"
+            case SplitTypeEnum.FLAT:
+                label += "?"
+            case SplitTypeEnum.PERCENT:
+                label += "share"
+            case SplitTypeEnum.SHARES:
+                label += "share"
+            case SplitTypeEnum.UNEQUAL:
+                label += "contribution"
+        component = discord.ui.TextInput(required=False)
+        self.component = component
+        self.add_item(
+            discord.ui.Label(
+                text=label,
+                description="Leave empty if you want default values",
+                component=component,
+            )
+        )
+
+    async def on_submit(self, interaction: Interaction):
+        await interaction.response.defer(ephemeral=True)
+        assert self.data.split_type is not None
+        assert self.data.total_amount is not None
+        assert self.data.split_variation is not None
+        var = check_if_valid_amount(self.component.value.strip())
+        if var is None:
+            total_amount = self.data.total_amount
+            split_var = self.data.split_variation
+
+            match self.data.split_type:
+                case SplitTypeEnum.EQUAL:
+                    var = total_amount / len(split_var)
+                case SplitTypeEnum.FLAT:
+                    var = money(0)
+                case SplitTypeEnum.PERCENT:
+                    short = split_var[: self.index] + split_var[self.index + 1 :]
+                    var = money(1) - sum(short)
+                case SplitTypeEnum.SHARES:
+                    var = money(1)
+                case SplitTypeEnum.UNEQUAL:
+                    short = split_var[: self.index] + split_var[self.index + 1 :]
+                    var = total_amount - sum(short)
+        if self.data.split_type == SplitTypeEnum.PERCENT and var > 1:
+            var = var / 100
+        self.data.split_variation[self.index] = var
+        view = SplitVariationView(self.data)
+        await self.initial_message.edit(view=view)
+
+
+class SplitConfirmationView(discord.ui.LayoutView):
+    def __init__(self, data: TotalSplitRecord):
+        super().__init__()
+        self.data = data
+
+        container = discord.ui.Container()
+        split_amount = calculate_split(
+            total_amount=data.total_amount,
+            split_type=data.split_type,
+            split_variation=data.split_variation,
+        )
+        text = ("# Summary\n"
+            "## Description: \n"
+            f"{self.data.description}\n"
+            "## Payee: \n"
+            f"{self.data.one_who_paid.display_name}\n"
+            "## Total Amount: \n"
+            f"{self.data.total_amount:.2f}\n"
+            "## Split Type: \n"
+            f"{split_type_name(self.data.split_type)}\n"
+            "## Splits:\n"
+        )  # fmt: skip
+        for person, mini_amount in zip(self.data.one_to_pay, split_amount):
+            text += f"{person.display_name:<15}: {mini_amount:.2f}\n"
+        container.add_item(discord.ui.TextDisplay(text))
+        self.add_item(container)
+
+        previous_button = Button(label="Previous", style=ButtonStyle.primary)
+        previous_button.callback = self.previous
+
+        confirm_button = Button(label="Confirm", style=ButtonStyle.primary)
+        confirm_button.callback = self.confirm
+
+        container.add_item(discord.ui.ActionRow(previous_button, confirm_button))
+        self.add_item(container)
+
+    async def previous(self, interaction: Interaction):
+        await interaction.response.edit_message(
+            view=SplitVariationView(self.data.into_incomplete())
+        )
+
+    async def confirm(self, interaction: Interaction):
+        pass

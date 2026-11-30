@@ -141,6 +141,37 @@ def calculate_split(
         case SplitTypeEnum.UNEQUAL:
             return [Fraction(a) for a in split_variation]
 
+def default_split(s: SplitTypeEnum, l: int):
+    match s:
+        case SplitTypeEnum.EQUAL:
+            constant = 1
+        case SplitTypeEnum.FLAT:
+            constant = 0
+        case SplitTypeEnum.PERCENT:
+            constant = Fraction(1)/l
+        case SplitTypeEnum.SHARES:
+            constant = 1
+        case SplitTypeEnum.UNEQUAL:
+            constant = 0
+    return [constant for _ in range(l)]
+
+def final_amount(s: SplitTypeEnum, a: list[MyMoney], index: int, total: MyMoney):
+    """
+    Calculates what the amount of a[index] should be. Does not modify `a`
+    """
+    shortened = a[:index] + a[index+1:]
+    match s:
+        case SplitTypeEnum.EQUAL:
+            return money(1)
+        case SplitTypeEnum.FLAT:
+            return money(0)
+        case SplitTypeEnum.PERCENT:
+            return money(1)-sum(shortened)
+        case SplitTypeEnum.SHARES:
+            return money(1)
+        case SplitTypeEnum.UNEQUAL:
+            return total - sum(shortened)
+        
 
 @dataclass
 class MegaSplitRecord:
@@ -155,57 +186,6 @@ class IndividualSplitRecord:
     split_id: int
     one_to_pay: int
     split_amount: MyMoney
-
-@dataclass
-class TotalSplitRecord:
-    description: str
-    one_who_paid: int
-    total_amount: MyMoney
-    one_to_pay: list[int]
-    split_type: SplitTypeEnum
-    split_variation: list[MyMoney]
-
-@dataclass
-class IncompleteTotalSplitRecord:
-    description: str | None
-    one_who_paid: int | None
-    total_amount: MyMoney | None
-    one_to_pay: list[int] | None
-    split_type: SplitTypeEnum | None
-    split_variation: list[MyMoney] | None
-
-    @classmethod
-    def empty(cls):
-        return IncompleteTotalSplitRecord(
-            description=None,
-            one_to_pay=None,
-            one_who_paid=None,
-            total_amount=None,
-            split_type=None,
-            split_variation=None,
-        )
-
-def into_complete(record: IncompleteTotalSplitRecord)-> TotalSplitRecord | None:
-    if record.description is None:
-        return None
-    if record.one_who_paid is None:
-        return None
-    if record.total_amount is None:
-        return None
-    if record.one_to_pay is None:
-        return None
-    if record.split_type is None:
-        return None
-    if record.split_variation is None:
-        return None
-    return TotalSplitRecord(
-        description=record.description,
-        one_to_pay=record.one_to_pay,
-        one_who_paid=record.one_who_paid,
-        total_amount=record.total_amount,
-        split_type=record.split_type,
-        split_variation=record.split_variation
-    )
 
 
 class MySQLServer:
