@@ -171,7 +171,7 @@ def final_amount(s: SplitTypeEnum, a: list[MyMoney], index: int, total: MyMoney)
             return money(1)
         case SplitTypeEnum.UNEQUAL:
             return total - sum(shortened)
-        
+
 
 @dataclass
 class MegaSplitRecord:
@@ -186,6 +186,15 @@ class IndividualSplitRecord:
     split_id: int
     one_to_pay: int
     split_amount: MyMoney
+
+@dataclass
+class TotalSplitRecordSQL:
+    description: str
+    one_who_paid: int
+    total_amount: MyMoney
+    one_to_pay: list[int]
+    split_type: SplitTypeEnum
+    split_variation: list[int | Fraction]
 
 
 class MySQLServer:
@@ -233,7 +242,14 @@ class MySQLServer:
 
     def fetch_split(self, row_id: int):
         cursor = self._con.cursor()
-        pass
+        cursor.execute("SELECT DESCRIPTION, ONE_WHO_PAID, SPLIT_TYPE, TOTAL_AMOUNT FROM MEGASPLIT WHERE SPLIT_ID = ?",(row_id,),)
+        description, one_who_paid, split_type, total_amount = cursor.fetchone()
+        cursor.execute("SELECT ONE_TO_PAY, AMOUNT FROM MINISPLIT WHERE SPLIT_ID = ?",(row_id,),)
+        minis = cursor.fetchall()
+        one_to_pay = [row[0] for row in minis]
+        amounts = [row[1] for row in minis]
+        split_variation = reverse_calculate_split_variation(split_type, amounts)
+        return TotalSplitRecordSQL(description, one_who_paid, total_amount, one_to_pay, split_type, split_variation,)
 
     def insert_split(
         self,
@@ -298,5 +314,3 @@ class MySQLServer:
         result2: list[MyMoney] = [i[0] for i in cursor.fetchall()]
         # print(result2)
         return sum(result) - sum(result2)
-
-
