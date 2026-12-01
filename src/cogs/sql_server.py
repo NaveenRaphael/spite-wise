@@ -1,12 +1,10 @@
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Sequence
 
 import discord
 from discord import ButtonStyle, Interaction, app_commands
 from discord.ext import commands
-from discord.state import TextChannel
-from discord.ui import ActionRow, Button, Modal, TextDisplay, View, button
+from discord.ui import ActionRow, Button, Modal, TextDisplay
 
 from transactions import (
     MyMoney,
@@ -24,6 +22,10 @@ from transactions import (
 
 @dataclass
 class TotalSplitRecord:
+    """
+    Handles a reasonable datastructure for all the info we need in a split, prior inserting in the database
+    """
+
     description: str
     one_who_paid: discord.Member | discord.User
     total_amount: MyMoney
@@ -126,51 +128,7 @@ class MyCog(commands.Cog):
 
     @app_commands.command(name="testmodal", description="Testing my version")
     async def test_modal(self, interaction: Interaction):
-        await interaction.response.send_modal(NewSplitModal())
-
-    @app_commands.command(
-        name="add_split",
-        description="Add an equal split. The one who paid is  part of the split. Use the other function for better splits",
-    )
-    @app_commands.describe(
-        desc="Description of Transaction",
-        amount="How much to split",
-        payee_1="People who paid",
-    )
-    async def add_split(
-        self,
-        interaction: Interaction,
-        desc: str,
-        amount: float,
-        payee_1: discord.Member,
-        payee_2: discord.Member | None,
-        payee_3: discord.Member | None,
-        payee_4: discord.Member | None,
-        payee_5: discord.Member | None,
-    ):
-        """
-        This is the first add_split function added, for a few purposes.
-            - How do I modularise my code better
-            - Is it possible to reasonably make a slash command for making a split?
-            - How do I write the interaction in a simple way
-        After I am done, I have learnt the following.
-            - Using cogs is simple, and actually, I technically only need one cog for my purpose actually
-            - This function will be deprecated soon. The slash command method for adding a split is the ugliest thing; I cannot make lists easily, and there are a few caveats.
-
-        """
-        await interaction.response.defer(ephemeral=True)
-        amount_money = parse_money(f"{amount:.2}")
-        all_payee = (payee_1, payee_2, payee_3, payee_4, payee_5)
-        all_payee = [p for p in all_payee if p is not None] + [interaction.user]
-        self.sql_server.insert_split(
-            desc=desc,
-            payer=interaction.user.id,
-            list_of_payee=[p.id for p in all_payee],
-            split_type=SplitTypeEnum.EQUAL,
-            split_variation=[],
-            amount=amount_money,
-        )
-        await interaction.followup.send("Added split!", ephemeral=True)
+        await interaction.response.send_modal(NewSplitModal(self.sql_server))
 
     @app_commands.command(
         name="resolve_with",
@@ -247,9 +205,12 @@ def new_split_info_container(data: IncompleteTotalSplitRecord) -> discord.ui.Con
 
 
 class NewSplitView(discord.ui.LayoutView):
-    def __init__(self, data: IncompleteTotalSplitRecord | None):
+    def __init__(
+        self, data: IncompleteTotalSplitRecord | None, sql_server: MySQLServer
+    ):
         super().__init__()
         self.data = data or IncompleteTotalSplitRecord.empty()
+        self.sql_server = sql_server
 
         edit_button = Button(label="Edit", style=ButtonStyle.green)
         edit_button.callback = self.edit
@@ -272,11 +233,13 @@ class NewSplitView(discord.ui.LayoutView):
 
     async def edit(self, interaction: Interaction):
         await interaction.response.send_modal(
-            NewSplitModal(interaction.message, self.data)
+            NewSplitModal(self.sql_server, interaction.message, self.data)
         )
 
     async def next(self, interaction: Interaction):
-        await interaction.response.edit_message(view=SplitVariationView(self.data))
+        await interaction.response.edit_message(
+            view=SplitVariationView(self.data, self.sql_server)
+        )
 
 
 def check_if_valid_amount(s: str) -> MyMoney | None:
@@ -293,12 +256,14 @@ def check_if_valid_amount(s: str) -> MyMoney | None:
 class NewSplitModal(discord.ui.Modal, title="Split"):
     def __init__(
         self,
+        sql_server: MySQLServer,
         view_interaction: discord.Message | None = None,
         data: IncompleteTotalSplitRecord | None = None,
     ):
         super().__init__()
         self.initial_message = view_interaction
         self.data = data or IncompleteTotalSplitRecord.empty()
+        self.sql_server = sql_server
 
         # Description
         desc = discord.ui.TextInput(default=self.data.description, required=True)
@@ -375,18 +340,19 @@ class NewSplitModal(discord.ui.Modal, title="Split"):
             self.data.split_variation = None
 
         # embed = new_split_info_embed(self.data)
-        view = NewSplitView(self.data)
+        view = NewSplitView(self.data, self.sql_server)
 
         if self.initial_message is None:
-            await interaction.followup.send(view=view)
+            await interaction.followup.send(view=view, ephemeral=True)
         else:
             await self.initial_message.edit(view=view)
 
 
 class SplitVariationView(discord.ui.LayoutView):
-    def __init__(self, data: IncompleteTotalSplitRecord):
+    def __init__(self, data: IncompleteTotalSplitRecord, sql_server: MySQLServer):
         super().__init__()
         self.data = data
+        self.sql_server = sql_server
 
         assert self.data.one_to_pay is not None
         assert self.data.split_type is not None
@@ -408,7 +374,7 @@ class SplitVariationView(discord.ui.LayoutView):
 
         temp_row = []
         for i, p in enumerate(self.data.one_to_pay):
-            temp_row.append(SplitVariationButton(self.data, i))
+            temp_row.append(SplitVariationButton(self.data, i, self.sql_server))
             if len(temp_row) == 5:
                 container.add_item(ActionRow(*temp_row))
                 temp_row = []
@@ -438,19 +404,24 @@ class SplitVariationView(discord.ui.LayoutView):
         self.add_item(container)
 
     async def prev(self, interaction: Interaction):
-        await interaction.response.edit_message(view=NewSplitView(data=self.data))
+        await interaction.response.edit_message(
+            view=NewSplitView(self.data, self.sql_server)
+        )
 
     async def next(self, interaction: Interaction):
-        if data:= into_complete(self.data):
-            await interaction.response.edit_message(view=SplitConfirmationView(data=data))
+        if data := into_complete(self.data):
+            await interaction.response.edit_message(
+                view=SplitConfirmationView(data, self.sql_server)
+            )
         else:
-            #unreachable?
+            # unreachable?
             pass
 
 
-
 class SplitVariationButton(discord.ui.Button):
-    def __init__(self, data: IncompleteTotalSplitRecord, index: int):
+    def __init__(
+        self, data: IncompleteTotalSplitRecord, index: int, sql_server: MySQLServer
+    ):
         assert data.one_to_pay is not None
         assert data.split_type is not None
 
@@ -474,22 +445,33 @@ class SplitVariationButton(discord.ui.Button):
 
         self.data = data
         self.index = index
+        self.sql_server = sql_server
 
     async def callback(self, interaction: Interaction):
         assert interaction.message is not None
         await interaction.response.send_modal(
-            SplitVariationEditModal(self.data, interaction.message, index=self.index)
+            SplitVariationEditModal(
+                self.data,
+                interaction.message,
+                index=self.index,
+                sql_server=self.sql_server,
+            )
         )
 
 
 class SplitVariationEditModal(Modal, title="Modify"):
     def __init__(
-        self, data: IncompleteTotalSplitRecord, message: discord.Message, index: int
+        self,
+        data: IncompleteTotalSplitRecord,
+        message: discord.Message,
+        index: int,
+        sql_server: MySQLServer,
     ):
         super().__init__()
         self.data = data
         self.index = index
         self.initial_message = message
+        self.sql_server = sql_server
 
         assert data.split_type is not None
         assert data.split_variation is not None
@@ -544,14 +526,15 @@ class SplitVariationEditModal(Modal, title="Modify"):
         if self.data.split_type == SplitTypeEnum.PERCENT and var > 1:
             var = var / 100
         self.data.split_variation[self.index] = var
-        view = SplitVariationView(self.data)
+        view = SplitVariationView(self.data, self.sql_server)
         await self.initial_message.edit(view=view)
 
 
 class SplitConfirmationView(discord.ui.LayoutView):
-    def __init__(self, data: TotalSplitRecord):
+    def __init__(self, data: TotalSplitRecord, sql_server: MySQLServer):
         super().__init__()
         self.data = data
+        self.sql_server = sql_server
 
         container = discord.ui.Container()
         split_amount = calculate_split(
@@ -586,8 +569,24 @@ class SplitConfirmationView(discord.ui.LayoutView):
 
     async def previous(self, interaction: Interaction):
         await interaction.response.edit_message(
-            view=SplitVariationView(self.data.into_incomplete())
+            view=SplitVariationView(self.data.into_incomplete(), self.sql_server)
         )
 
     async def confirm(self, interaction: Interaction):
+        await interaction.response.defer()
+
+        self.sql_server.insert_split(
+            desc=self.data.description,
+            payer=self.data.one_who_paid.id,
+            list_of_payee=[p.id for p in self.data.one_to_pay],
+            split_type=self.data.split_type,
+            split_variation=self.data.split_variation,
+            amount=self.data.total_amount,
+        )
+
+        # TODO: Make view for everyone
+        await interaction.followup.send()
+
+class FullSplitInfo(discord.ui.LayoutView):
+    def __init__(self):
         pass

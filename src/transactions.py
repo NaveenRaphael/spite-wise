@@ -231,6 +231,10 @@ class MySQLServer:
         if result := cursor.fetchone():
             return result[0]
 
+    def fetch_split(self, row_id: int):
+        cursor = self._con.cursor()
+        pass
+
     def insert_split(
         self,
         desc: str,
@@ -267,6 +271,7 @@ class MySQLServer:
                 (row_id, payee, ind_amount),
             )
         self._con.commit()
+        return row_id
 
     def resolve_pair(self, user1: int, user2: int):
         cursor = self._con.cursor()
