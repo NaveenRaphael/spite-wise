@@ -3,7 +3,7 @@ from fractions import Fraction
 
 import pytest
 
-from transactions import MySQLServer, SplitTypeEnum
+from transactions import MySQLServer, SplitTypeEnum, TotalSplitRecordSQL
 
 
 @pytest.fixture()
@@ -79,7 +79,7 @@ def test_db_upi_id(db_test: MySQLServer):
     db_test.insert_upi_id(1, "meow")
     assert db_test.get_upi_id(1) == "meow"
     assert db_test.get_upi_id(2) is None
-    
+
     db_test.insert_upi_id(1, "woof")
     assert db_test.get_upi_id(1) == "woof"
     assert db_test.get_upi_id(2) is None
@@ -154,6 +154,45 @@ def test_db_fraction_split(db_test: MySQLServer):
         amount=Fraction(1000)
     )
     assert db_test.resolve_pair(1,2) == 0
+
+def test_db_fetch_split(db_test: MySQLServer):
+    split_1_id = db_test.insert_split(
+            desc="Test 1",
+            payer=1,
+            list_of_payee=[1, 2, 3],
+            split_type=SplitTypeEnum.EQUAL,
+            split_variation=[],
+            amount=Fraction(1000),
+        )
+
+    split_2_id = db_test.insert_split(
+        desc="Test 2",
+        payer=1,
+        list_of_payee=[1, 2, 4],
+        split_type=SplitTypeEnum.EQUAL,
+        split_variation=[],
+        amount=Fraction(2000),
+    )
+
+    fetched_1 = db_test.fetch_split(split_1_id)
+    assert fetched_1 == TotalSplitRecordSQL(
+        description="Test 1",
+        one_who_paid=1,
+        total_amount=Fraction(1000),
+        one_to_pay=[1, 2, 3],
+        split_type=SplitTypeEnum.EQUAL,
+        split_variation=[],
+    )
+
+    fetched_2 = db_test.fetch_split(split_2_id)
+    assert fetched_2 == TotalSplitRecordSQL(
+        description="Test 2",
+        one_who_paid=1,
+        total_amount=Fraction(2000),
+        one_to_pay=[1, 2, 4],
+        split_type=SplitTypeEnum.EQUAL,
+        split_variation=[],
+    )
 
 def test_db_check_fraction(db_test: MySQLServer):
     db_test.insert_split(
