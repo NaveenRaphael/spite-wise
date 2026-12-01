@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from fractions import Fraction
 
+from misc import gcd
+
 """
 
 """
@@ -10,18 +12,33 @@ from fractions import Fraction
 
 type MyMoney = Fraction
 
-def parse_money(a:str) -> MyMoney:
-    return Fraction(a)
 
 def money(a: float | Fraction) -> MyMoney:
+    """
+    A constructor for money (money laundering?!?)
+    since MyMoney is a type alias, python didnt allow a normal constructor
+    """
+    return Fraction(a)
+
+
+def parse_money(a: str) -> MyMoney:
+    """
+    The cooler constructor for Money
+    """
     return Fraction(a)
 
 
 def my_money_to_str(m: MyMoney):
+    """
+    This is to work with sql
+    """
     return f"{m.numerator}/{m.denominator}"
 
 
 def bytes_to_money(s: bytes) -> MyMoney:
+    """
+    This is to work with sql
+    """
     return Fraction(s.decode())
 
 
@@ -37,7 +54,10 @@ class SplitTypeEnum(Enum):
     FLAT = auto()
 
 
-def split_type_name(a: SplitTypeEnum)-> str:
+def split_type_name(a: SplitTypeEnum) -> str:
+    """
+    Reasonable English names for the split types
+    """
     match a:
         case SplitTypeEnum.EQUAL:
             return "Equal"
@@ -50,11 +70,18 @@ def split_type_name(a: SplitTypeEnum)-> str:
         case SplitTypeEnum.UNEQUAL:
             return "Unequal"
 
+
 def split_type_to_str(s: SplitTypeEnum) -> str:
+    """
+    This is to work with sql
+    """
     return f"{s.value}"
 
 
 def bytes_to_split_type(s: bytes) -> SplitTypeEnum:
+    """
+    This is to work with sql
+    """
     return SplitTypeEnum(int(s.decode()))
 
 
@@ -62,57 +89,35 @@ sqlite3.register_adapter(SplitTypeEnum, split_type_to_str)
 sqlite3.register_converter("SPLIT", bytes_to_split_type)
 
 
-def gcd_int(a, b) -> int:
-    if b > a:
-        a, b = b, a
-    if a % b == 0:
-        return b
-    return gcd_int(b, a % b)
+def reverse_calculate_split_variation(
+    split_type: SplitTypeEnum, amounts: list[MyMoney]
+) -> list[MyMoney]:
+    """
+    Generates split variation depending on the Split Type, and the list of individual amounts
 
-
-def gcd_int_list(val: list[int]) -> int:
-    g = val[0]
-    for v in val:
-        g = gcd_int(v, g)
-    return g
-
-
-def lcm_int(a, b) -> int:
-    return a * b / gcd_int(a, b)
-
-
-def lcm_int_list(val: list[int]) -> int:
-    g = val[0]
-    for v in val:
-        g = lcm_int(v, g)
-    return g
-
-
-def gcd(vals: list[Fraction]) -> Fraction:
-    return Fraction(
-        numerator=gcd_int_list([v.numerator for v in vals]),
-        denominator=lcm_int_list([v.denominator for v in vals]),
-    )
-
-
-def reverse_calculate_split_variation(split_type: SplitTypeEnum, amounts: list[MyMoney]) -> list[MyMoney]:
+    Actually, the math behind these initially seemed complicated, but it actually works pretty easily
+    """
     match split_type:
         case SplitTypeEnum.EQUAL:
+            # Unreachable? Who would call this here
             return []
         case SplitTypeEnum.FLAT:
             m = min(amounts)
             return [amount - m for amount in amounts]
         case SplitTypeEnum.PERCENT:
             total = sum(amounts)
-            return [amount/total for amount in amounts]
+            return [amount / total for amount in amounts]
         case SplitTypeEnum.SHARES:
             m = gcd(amounts)
-            return [amount/m for amount in amounts]
+            return [amount / m for amount in amounts]
         case SplitTypeEnum.UNEQUAL:
             return amounts
 
+
 def calculate_split(
-    total_amount: MyMoney, split_type: SplitTypeEnum, split_variation: list[Fraction|int]
+    total_amount: MyMoney,
+    split_type: SplitTypeEnum,
+    split_variation: list[Fraction | int],
 ) -> list[MyMoney]:
     """
     When given an amount to split, it returns the correct amount per individual.
@@ -141,32 +146,37 @@ def calculate_split(
         case SplitTypeEnum.UNEQUAL:
             return [Fraction(a) for a in split_variation]
 
+
 def default_split(s: SplitTypeEnum, l: int):
+    """
+    Generates the split variation for a default split. Needs the number of people
+    """
     match s:
         case SplitTypeEnum.EQUAL:
             constant = 1
         case SplitTypeEnum.FLAT:
             constant = 0
         case SplitTypeEnum.PERCENT:
-            constant = Fraction(1)/l
+            constant = Fraction(1) / l
         case SplitTypeEnum.SHARES:
             constant = 1
         case SplitTypeEnum.UNEQUAL:
             constant = 0
     return [constant for _ in range(l)]
 
+
 def final_amount(s: SplitTypeEnum, a: list[MyMoney], index: int, total: MyMoney):
     """
     Calculates what the amount of a[index] should be. Does not modify `a`
     """
-    shortened = a[:index] + a[index+1:]
+    shortened = a[:index] + a[index + 1 :]
     match s:
         case SplitTypeEnum.EQUAL:
             return money(1)
         case SplitTypeEnum.FLAT:
             return money(0)
         case SplitTypeEnum.PERCENT:
-            return money(1)-sum(shortened)
+            return money(1) - sum(shortened)
         case SplitTypeEnum.SHARES:
             return money(1)
         case SplitTypeEnum.UNEQUAL:
@@ -234,6 +244,7 @@ class MySQLServer:
         else:
             cursor.execute("UPDATE UPILIST SET UPI_ID = ? WHERE ID = ?", (upi, id))
         self._con.commit()
+
     def get_upi_id(self, id: int) -> str | None:
         cursor = self._con.cursor()
         cursor.execute("SELECT UPI_ID FROM UPILIST WHERE ID = ?", (id,))
@@ -314,3 +325,9 @@ class MySQLServer:
         result2: list[MyMoney] = [i[0] for i in cursor.fetchall()]
         # print(result2)
         return sum(result) - sum(result2)
+
+    def modify_split(self, row_id):
+        pass
+
+    def get_short_split(self):
+        pass

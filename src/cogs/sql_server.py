@@ -21,6 +21,24 @@ from transactions import (
 
 
 @dataclass
+class TotalSplitRecordSQL:
+    description: str
+    one_who_paid: int
+    total_amount: MyMoney
+    one_to_pay: list[int]
+    split_type: SplitTypeEnum
+    split_variation: list[int | Fraction]
+
+
+@dataclass
+class SmallSplitRecordSQL:
+    description: str
+    one_who_paid: int
+    total_amount: MyMoney
+    split_type: SplitTypeEnum
+
+
+@dataclass
 class TotalSplitRecord:
     """
     Handles a reasonable datastructure for all the info we need in a split, prior inserting in the database
@@ -582,7 +600,7 @@ class SplitConfirmationView(discord.ui.LayoutView):
     async def confirm(self, interaction: Interaction):
         await interaction.response.defer()
 
-        self.sql_server.insert_split(
+        row_id = self.sql_server.insert_split(
             desc=self.data.description,
             payer=self.data.one_who_paid.id,
             list_of_payee=[p.id for p in self.data.one_to_pay],
@@ -592,8 +610,32 @@ class SplitConfirmationView(discord.ui.LayoutView):
         )
 
         # TODO: Make view for everyone
-        await interaction.followup.send()
+        await interaction.followup.send(view=FullSplitInfo())
+
 
 class FullSplitInfo(discord.ui.LayoutView):
-    def __init__(self):
-        pass
+    def __init__(self, data: TotalSplitRecordSQL):
+        super().__init__()
+
+        container = discord.ui.Container()
+        text = (
+            "# Split Info\n"
+            "## Description\n"
+            f"{data.description}\n"
+            "## Payee\n"
+            f"@<{data.one_who_paid}>\n"
+            "## Amount\n"
+            f"{data.total_amount:.2f}\n"
+            "## Split Type\n"
+            f"{split_type_name(data.split_type)}\n"
+            "##Resolved Splits\n"
+        )
+        amounts = calculate_split(
+            total_amount=data.total_amount,
+            split_type=data.split_type,
+            split_variation=data.split_variation,
+        )
+        for payer, amount in zip(data.one_to_pay, amounts):
+            text += f"@<{payer}: {amount:.2f}>\n"
+
+        self.add_item(container)
