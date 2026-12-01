@@ -197,7 +197,7 @@ def new_split_info_container(data: IncompleteTotalSplitRecord) -> discord.ui.Con
             f"**Payee**     :{payee}\n"
                     f"**Amount**    :{amount}\n"
                     f"**Split Type**:{split_type}\n"
-        ) 
+        )
     )  # fmt: skip
     container.add_item(discord.ui.TextDisplay(f"**Payers**\n{payers}"))
 
@@ -237,6 +237,14 @@ class NewSplitView(discord.ui.LayoutView):
         )
 
     async def next(self, interaction: Interaction):
+        assert self.data.split_type is not None
+        assert self.data.one_to_pay is not None
+        if self.data.split_type == SplitTypeEnum.EQUAL:
+            self.data.split_variation = [1 for _ in self.data.one_to_pay]
+            if data := into_complete(self.data):
+                await interaction.response.edit_message(
+                    view=SplitConfirmationView(data=data, sql_server=self.sql_server)
+                )
         await interaction.response.edit_message(
             view=SplitVariationView(self.data, self.sql_server)
         )
@@ -343,7 +351,7 @@ class NewSplitModal(discord.ui.Modal, title="Split"):
         view = NewSplitView(self.data, self.sql_server)
 
         if self.initial_message is None:
-            await interaction.followup.send(view=view, ephemeral=True)
+            await interaction.followup.send(view=view)
         else:
             await self.initial_message.edit(view=view)
 
@@ -556,7 +564,6 @@ class SplitConfirmationView(discord.ui.LayoutView):
         for person, mini_amount in zip(self.data.one_to_pay, split_amount):
             text += f"{person.display_name:<15}: {mini_amount:.2f}\n"
         container.add_item(discord.ui.TextDisplay(text))
-        self.add_item(container)
 
         previous_button = Button(label="Previous", style=ButtonStyle.primary)
         previous_button.callback = self.previous
