@@ -5,11 +5,6 @@ from fractions import Fraction
 
 from misc import gcd
 
-"""
-
-"""
-
-
 type MyMoney = Fraction
 
 
@@ -91,7 +86,7 @@ sqlite3.register_converter("SPLIT", bytes_to_split_type)
 
 def reverse_calculate_split_variation(
     split_type: SplitTypeEnum, amounts: list[MyMoney]
-) -> list[MyMoney]:
+) -> list[int | Fraction]:
     """
     Generates split variation depending on the Split Type, and the list of individual amounts
 
@@ -111,7 +106,7 @@ def reverse_calculate_split_variation(
             m = gcd(amounts)
             return [amount / m for amount in amounts]
         case SplitTypeEnum.UNEQUAL:
-            return amounts
+            return [am for am in amounts]  # To satisfy the type checker
 
 
 def calculate_split(
@@ -189,6 +184,7 @@ class MegaSplitRecord:
     description: str
     one_who_paid: int
     split_type: SplitTypeEnum
+    total_amount: MyMoney
 
 
 @dataclass
@@ -196,6 +192,7 @@ class IndividualSplitRecord:
     split_id: int
     one_to_pay: int
     split_amount: MyMoney
+
 
 @dataclass
 class TotalSplitRecordSQL:
@@ -205,6 +202,14 @@ class TotalSplitRecordSQL:
     one_to_pay: list[int]
     split_type: SplitTypeEnum
     split_variation: list[int | Fraction]
+
+
+@dataclass
+class SmallSplitRecordSQL:
+    description: str
+    one_who_paid: int
+    total_amount: MyMoney
+    split_type: SplitTypeEnum
 
 
 class MySQLServer:
@@ -253,14 +258,41 @@ class MySQLServer:
 
     def fetch_split(self, row_id: int):
         cursor = self._con.cursor()
-        cursor.execute("SELECT DESCRIPTION, ONE_WHO_PAID, SPLIT_TYPE, TOTAL_AMOUNT FROM MEGASPLIT WHERE SPLIT_ID = ?",(row_id,),)
+        cursor.execute(
+            "SELECT DESCRIPTION, ONE_WHO_PAID, SPLIT_TYPE, TOTAL_AMOUNT FROM MEGASPLIT WHERE SPLIT_ID = ?",
+            (row_id,),
+        )
         description, one_who_paid, split_type, total_amount = cursor.fetchone()
-        cursor.execute("SELECT ONE_TO_PAY, AMOUNT FROM MINISPLIT WHERE SPLIT_ID = ?",(row_id,),)
+        cursor.execute(
+            "SELECT ONE_TO_PAY, AMOUNT FROM MINISPLIT WHERE SPLIT_ID = ?",
+            (row_id,),
+        )
         minis = cursor.fetchall()
         one_to_pay = [row[0] for row in minis]
         amounts = [row[1] for row in minis]
         split_variation = reverse_calculate_split_variation(split_type, amounts)
-        return TotalSplitRecordSQL(description, one_who_paid, total_amount, one_to_pay, split_type, split_variation,)
+        return TotalSplitRecordSQL(
+            description,
+            one_who_paid,
+            total_amount,
+            one_to_pay,
+            split_type,
+            split_variation,
+        )
+
+    def get_short_split(self, row_id: int):
+        cursor = self._con.cursor()
+        cursor.execute(
+            "SELECT DESCRIPTION, ONE_WHO_PAID, SPLIT_TYPE, TOTAL_AMOUNT FROM MEGASPLIT WHERE SPLIT_ID = ?",
+            (row_id,),
+        )
+        description, one_who_paid, split_type, total_amount = cursor.fetchone()
+        return SmallSplitRecordSQL(
+            description,
+            one_who_paid,
+            total_amount,
+            split_type,
+        )
 
     def insert_split(
         self,
@@ -326,8 +358,30 @@ class MySQLServer:
         # print(result2)
         return sum(result) - sum(result2)
 
-    def modify_split(self, row_id):
-        pass
+    def modify_split(
+        self,
+        row_id: int,
+        desc: str,
+        payer: int,
+        list_of_payee: list[int],
+        split_type: SplitTypeEnum,
+        split_variation: list[Fraction | int],
+        amount: MyMoney,
+    ):
+        cursor = self._con.cursor()
 
-    def get_short_split(self):
-        pass
+        cursor.execute(
+            "UPDATE MEGASPLIT SET DESCRIPTION = ?, ONE_WHO_PAID = ?, SPLIT_TYPE = ?, TOTAL_AMOUNT = ? WHERE SPLIT_ID = ?",
+            (desc, payer, split_type, amount, row_id),
+        )
+
+        cursor.execute("DELETE FROM MINISPLIT WHERE SPLIT_ID = ?", (row_id,))
+
+        split_amount = calculate_split(amount, split_type, split_variation)
+        for payee, ind_amount in zip(list_of_payee, split_amount):
+            # See insert split
+            cursor.execute(
+                "INSERT INTO MINISPLIT (SPLIT_ID, ONE_TO_PAY, AMOUNT) VALUES (?, ?, ?)",
+                (row_id, payee, ind_amount),
+            )
+        self._con.commit()

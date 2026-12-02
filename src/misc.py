@@ -17,7 +17,7 @@ def gcd_int_list(val: list[int]) -> int:
 
 
 def lcm_int(a, b) -> int:
-    return a * b / gcd_int(a, b)
+    return a * b // gcd_int(a, b)
 
 
 def lcm_int_list(val: list[int]) -> int:

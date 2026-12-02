@@ -10,6 +10,7 @@ from transactions import (
     MyMoney,
     MySQLServer,
     SplitTypeEnum,
+    TotalSplitRecordSQL,
     calculate_split,
     default_split,
     money,
@@ -18,24 +19,6 @@ from transactions import (
 )
 
 # TODO: testing.db should be changed later!
-
-
-@dataclass
-class TotalSplitRecordSQL:
-    description: str
-    one_who_paid: int
-    total_amount: MyMoney
-    one_to_pay: list[int]
-    split_type: SplitTypeEnum
-    split_variation: list[int | Fraction]
-
-
-@dataclass
-class SmallSplitRecordSQL:
-    description: str
-    one_who_paid: int
-    total_amount: MyMoney
-    split_type: SplitTypeEnum
 
 
 @dataclass
@@ -609,8 +592,8 @@ class SplitConfirmationView(discord.ui.LayoutView):
             amount=self.data.total_amount,
         )
 
-        # TODO: Make view for everyone
-        await interaction.followup.send(view=FullSplitInfo())
+        uploaded_data = self.sql_server.fetch_split(row_id)
+        await interaction.followup.send(view=FullSplitInfo(uploaded_data))
 
 
 class FullSplitInfo(discord.ui.LayoutView):
@@ -619,7 +602,7 @@ class FullSplitInfo(discord.ui.LayoutView):
 
         container = discord.ui.Container()
         text = (
-            "# Split Info\n"
+            "# Final Split Info\n"
             "## Description\n"
             f"{data.description}\n"
             "## Payee\n"
@@ -628,7 +611,7 @@ class FullSplitInfo(discord.ui.LayoutView):
             f"{data.total_amount:.2f}\n"
             "## Split Type\n"
             f"{split_type_name(data.split_type)}\n"
-            "##Resolved Splits\n"
+            "## Resolved Splits\n"
         )
         amounts = calculate_split(
             total_amount=data.total_amount,
@@ -636,6 +619,8 @@ class FullSplitInfo(discord.ui.LayoutView):
             split_variation=data.split_variation,
         )
         for payer, amount in zip(data.one_to_pay, amounts):
-            text += f"@<{payer}: {amount:.2f}>\n"
+            text += f"@<{payer}>: {amount:.2f}\n"
+
+        container.add_item(TextDisplay(text))
 
         self.add_item(container)

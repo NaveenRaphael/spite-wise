@@ -3,14 +3,14 @@ from fractions import Fraction
 
 import pytest
 
-from transactions import MySQLServer, SplitTypeEnum, TotalSplitRecordSQL
+from transactions import MySQLServer, SplitTypeEnum, TotalSplitRecordSQL, calculate_split, money
 
 
 @pytest.fixture()
 def db_test():
-    yield MySQLServer("testing.db")
+    yield MySQLServer("testing_transaction.db")
     import os
-    os.remove("testing.db")
+    os.remove("testing_transaction.db")
 
 def test_db_equal(db_test: MySQLServer):
     db_test.insert_split(
@@ -231,3 +231,33 @@ def test_db_check_fraction(db_test: MySQLServer):
         amount=Fraction(1000)
     )
     assert db_test.resolve_pair(1,2) == 0
+
+
+def test_split_variations():
+    num = 5
+
+    amount = money(3000)
+
+    # equal
+
+    splits = calculate_split(amount, SplitTypeEnum.EQUAL, [1 for _ in range(num)])
+
+    assert splits[0] == amount/num
+
+    # percent
+    splits = calculate_split(amount, SplitTypeEnum.PERCENT, [money(1)/2,money(1)/4,money(1)/4,])
+    assert splits[0] == 1500
+    assert splits[1] == 750
+
+    # Shares
+
+    splits = calculate_split(amount, SplitTypeEnum.SHARES, [1, 2, 1])
+
+    assert splits[1] == 1500
+    assert splits[0] == 750
+
+    splits = calculate_split(amount, SplitTypeEnum.FLAT, [1000, 0])
+
+    assert splits[0] == 2000
+    assert splits[1] == 1000
+    
