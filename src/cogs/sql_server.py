@@ -127,9 +127,13 @@ class MyCog(commands.Cog):
         else:
             await interaction.followup.send(f"{friend}'s UPI ID is {upi_id}")
 
-    @app_commands.command(name="testmodal", description="Testing my version")
-    async def test_modal(self, interaction: Interaction):
-        await interaction.response.send_modal(NewSplitModal(self.sql_server))
+    @app_commands.command(name="new_split", description="Testing my version")
+    async def new_split_slash(self, interaction: Interaction):
+        await interaction.response.send_modal(
+            NewSplitModal(
+                self.sql_server, row_id=None, data=None, view_interaction=None
+            )
+        )
 
     @app_commands.command(
         name="resolve_with",
@@ -207,11 +211,15 @@ def new_split_info_container(data: IncompleteTotalSplitRecord) -> discord.ui.Con
 
 class NewSplitView(discord.ui.LayoutView):
     def __init__(
-        self, data: IncompleteTotalSplitRecord | None, sql_server: MySQLServer
+        self,
+        data: IncompleteTotalSplitRecord | None,
+        sql_server: MySQLServer,
+        row_id: int | None,
     ):
         super().__init__()
         self.data = data or IncompleteTotalSplitRecord.empty()
         self.sql_server = sql_server
+        self.row_id = row_id
 
         edit_button = Button(label="Edit", style=ButtonStyle.green)
         edit_button.callback = self.edit
@@ -234,7 +242,7 @@ class NewSplitView(discord.ui.LayoutView):
 
     async def edit(self, interaction: Interaction):
         await interaction.response.send_modal(
-            NewSplitModal(self.sql_server, interaction.message, self.data)
+            NewSplitModal(self.sql_server, interaction.message, self.data, self.row_id)
         )
 
     async def next(self, interaction: Interaction):
@@ -244,10 +252,10 @@ class NewSplitView(discord.ui.LayoutView):
             self.data.split_variation = [1 for _ in self.data.one_to_pay]
             if data := into_complete(self.data):
                 await interaction.response.edit_message(
-                    view=SplitConfirmationView(data=data, sql_server=self.sql_server)
+                    view=SplitConfirmationView(data=data, sql_server=self.sql_server, row_id=self.row_id)
                 )
         await interaction.response.edit_message(
-            view=SplitVariationView(self.data, self.sql_server)
+            view=SplitVariationView(self.data, self.sql_server, row_id=self.row_id)
         )
 
 
@@ -266,13 +274,15 @@ class NewSplitModal(discord.ui.Modal, title="Split"):
     def __init__(
         self,
         sql_server: MySQLServer,
-        view_interaction: discord.Message | None = None,
-        data: IncompleteTotalSplitRecord | None = None,
+        view_interaction: discord.Message | None,
+        data: IncompleteTotalSplitRecord | None,
+        row_id: int | None
     ):
         super().__init__()
         self.initial_message = view_interaction
         self.data = data or IncompleteTotalSplitRecord.empty()
         self.sql_server = sql_server
+        self.row_id = row_id
 
         # Description
         desc = discord.ui.TextInput(default=self.data.description, required=True)
@@ -349,7 +359,7 @@ class NewSplitModal(discord.ui.Modal, title="Split"):
             self.data.split_variation = None
 
         # embed = new_split_info_embed(self.data)
-        view = NewSplitView(self.data, self.sql_server)
+        view = NewSplitView(self.data, self.sql_server, row_id=self.row_id)
 
         if self.initial_message is None:
             await interaction.followup.send(view=view)
@@ -358,10 +368,11 @@ class NewSplitModal(discord.ui.Modal, title="Split"):
 
 
 class SplitVariationView(discord.ui.LayoutView):
-    def __init__(self, data: IncompleteTotalSplitRecord, sql_server: MySQLServer):
+    def __init__(self, data: IncompleteTotalSplitRecord, sql_server: MySQLServer, row_id: int | None):
         super().__init__()
         self.data = data
         self.sql_server = sql_server
+        self.row_id = row_id
 
         assert self.data.one_to_pay is not None
         assert self.data.split_type is not None
@@ -383,7 +394,7 @@ class SplitVariationView(discord.ui.LayoutView):
 
         temp_row = []
         for i, p in enumerate(self.data.one_to_pay):
-            temp_row.append(SplitVariationButton(self.data, i, self.sql_server))
+            temp_row.append(SplitVariationButton(self.data, i, self.sql_server, row_id=self.row_id))
             if len(temp_row) == 5:
                 container.add_item(ActionRow(*temp_row))
                 temp_row = []
@@ -414,13 +425,13 @@ class SplitVariationView(discord.ui.LayoutView):
 
     async def prev(self, interaction: Interaction):
         await interaction.response.edit_message(
-            view=NewSplitView(self.data, self.sql_server)
+            view=NewSplitView(self.data, self.sql_server, row_id = self.row_id)
         )
 
     async def next(self, interaction: Interaction):
         if data := into_complete(self.data):
             await interaction.response.edit_message(
-                view=SplitConfirmationView(data, self.sql_server)
+                view=SplitConfirmationView(data, self.sql_server, row_id=self.row_id)
             )
         else:
             # unreachable?
@@ -429,7 +440,7 @@ class SplitVariationView(discord.ui.LayoutView):
 
 class SplitVariationButton(discord.ui.Button):
     def __init__(
-        self, data: IncompleteTotalSplitRecord, index: int, sql_server: MySQLServer
+        self, data: IncompleteTotalSplitRecord, index: int, sql_server: MySQLServer, row_id: int |None
     ):
         assert data.one_to_pay is not None
         assert data.split_type is not None
@@ -455,6 +466,7 @@ class SplitVariationButton(discord.ui.Button):
         self.data = data
         self.index = index
         self.sql_server = sql_server
+        self.row_id = row_id
 
     async def callback(self, interaction: Interaction):
         assert interaction.message is not None
@@ -464,6 +476,7 @@ class SplitVariationButton(discord.ui.Button):
                 interaction.message,
                 index=self.index,
                 sql_server=self.sql_server,
+                row_id=self.row_id
             )
         )
 
@@ -475,12 +488,14 @@ class SplitVariationEditModal(Modal, title="Modify"):
         message: discord.Message,
         index: int,
         sql_server: MySQLServer,
+        row_id: None | int
     ):
         super().__init__()
         self.data = data
         self.index = index
         self.initial_message = message
         self.sql_server = sql_server
+        self.row_id = row_id
 
         assert data.split_type is not None
         assert data.split_variation is not None
@@ -535,15 +550,18 @@ class SplitVariationEditModal(Modal, title="Modify"):
         if self.data.split_type == SplitTypeEnum.PERCENT and var > 1:
             var = var / 100
         self.data.split_variation[self.index] = var
-        view = SplitVariationView(self.data, self.sql_server)
+        view = SplitVariationView(self.data, self.sql_server, row_id=self.row_id)
         await self.initial_message.edit(view=view)
 
 
 class SplitConfirmationView(discord.ui.LayoutView):
-    def __init__(self, data: TotalSplitRecord, sql_server: MySQLServer):
+    def __init__(
+        self, data: TotalSplitRecord, sql_server: MySQLServer, row_id: int | None
+    ):
         super().__init__()
         self.data = data
         self.sql_server = sql_server
+        self.row_id = row_id
 
         container = discord.ui.Container()
         split_amount = calculate_split(
@@ -577,28 +595,41 @@ class SplitConfirmationView(discord.ui.LayoutView):
 
     async def previous(self, interaction: Interaction):
         await interaction.response.edit_message(
-            view=SplitVariationView(self.data.into_incomplete(), self.sql_server)
+            view=SplitVariationView(self.data.into_incomplete(), self.sql_server, row_id=self.row_id)
         )
 
     async def confirm(self, interaction: Interaction):
         await interaction.response.defer()
 
-        row_id = self.sql_server.insert_split(
-            desc=self.data.description,
-            payer=self.data.one_who_paid.id,
-            list_of_payee=[p.id for p in self.data.one_to_pay],
-            split_type=self.data.split_type,
-            split_variation=self.data.split_variation,
-            amount=self.data.total_amount,
-        )
+        if self.row_id is None:
+            row_id = self.sql_server.insert_split(
+                desc=self.data.description,
+                payer=self.data.one_who_paid.id,
+                list_of_payee=[p.id for p in self.data.one_to_pay],
+                split_type=self.data.split_type,
+                split_variation=self.data.split_variation,
+                amount=self.data.total_amount,
+            )
+        else:
+            self.sql_server.modify_split(
+                desc=self.data.description,
+                payer=self.data.one_who_paid.id,
+                list_of_payee=[p.id for p in self.data.one_to_pay],
+                split_type=self.data.split_type,
+                split_variation=self.data.split_variation,
+                amount=self.data.total_amount,
+                row_id=self.row_id,
+            )
+            row_id = self.row_id
 
         uploaded_data = self.sql_server.fetch_split(row_id)
-        await interaction.followup.send(view=FullSplitInfo(uploaded_data))
+        await interaction.followup.send(view=FullSplitInfo(uploaded_data, False, row_id=row_id))
 
 
 class FullSplitInfo(discord.ui.LayoutView):
-    def __init__(self, data: TotalSplitRecordSQL):
+    def __init__(self, data: TotalSplitRecordSQL, editable: bool, row_id:int):
         super().__init__()
+        self.row_id = row_id
 
         container = discord.ui.Container()
         text = (
@@ -619,8 +650,20 @@ class FullSplitInfo(discord.ui.LayoutView):
             split_variation=data.split_variation,
         )
         for payer, amount in zip(data.one_to_pay, amounts):
-            text += f"@<{payer}>: {amount:.2f}\n"
+            text += f"<@{payer}>: {amount:.2f}\n"
 
         container.add_item(TextDisplay(text))
 
+        if editable:
+            edit_button = Button(label="Edit", style=ButtonStyle.danger)
+            edit_button.callback = self.edit
+
+            container.add_item(discord.ui.ActionRow(edit_button))
+
         self.add_item(container)
+
+    async def edit(self, interaction: Interaction):
+        # Not sure how to fix this at the moment
+        pass
+        # interaction.response.send_message(view=SplitConfirmationView(data=data, sql_server=self.sql_server, row_id=self.row_id))
+                    

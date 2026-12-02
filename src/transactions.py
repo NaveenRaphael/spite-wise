@@ -203,6 +203,14 @@ class TotalSplitRecordSQL:
     split_type: SplitTypeEnum
     split_variation: list[int | Fraction]
 
+    def to_small(self):
+        return SmallSplitRecordSQL(
+            description=self.description,
+            one_who_paid= self.one_who_paid,
+            total_amount=self.total_amount,
+            split_type=self.split_type
+        )
+
 
 @dataclass
 class SmallSplitRecordSQL:
@@ -331,6 +339,41 @@ class MySQLServer:
             )
         self._con.commit()
         return row_id
+
+    def direct_payment(self, payer: int, payee:int, amount: MyMoney, description: str | None = None):
+        """
+        Helper function for a quick payment
+        """
+        self.insert_split(
+            desc=description or "RESOLUTION",
+            payer=payer,
+            list_of_payee=[payee],
+            split_type=SplitTypeEnum.EQUAL,
+            split_variation=[1],
+            amount=amount
+        )
+
+    def get_all(self)->list[TotalSplitRecordSQL]:
+        """
+        Gets all the splits entered so far.
+
+        I wondered a lot about performance, actually, and i realised since im coding in python thats not reallllly a point of consideration.
+
+        Ideally, I would have specific SQL queries for each thing i want from the database. But for the time being, this function gives me something I can filter in normal python. 
+
+        """
+        cursor = self._con.cursor()
+
+        cursor.execute("SELECT COUNT(SPLIT_ID) FROM MEGASPLIT")
+
+        num:int = cursor.fetchone()[0]
+
+        all_val = []
+        while num>0:
+            val = self.fetch_split(num)
+            all_val.append(val)
+            num += 1
+        return all_val
 
     def resolve_pair(self, user1: int, user2: int):
         cursor = self._con.cursor()
